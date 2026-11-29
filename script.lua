@@ -1,4 +1,4 @@
--- Fast Walking Waypoint Controller V5
+-- Fast Walking Waypoint Controller V6
 local Players = game:GetService("Players")
 local PathfindingService = game:GetService("PathfindingService")
 local HttpService = game:GetService("HttpService")
@@ -67,7 +67,7 @@ local function input(default,x,y,w,h)
     Instance.new("UICorner",b)
     return b
 end
-label("WALKING WAYPOINTS V5",10,5,260,35)
+label("WALKING WAYPOINTS V6",10,5,260,35)
 label("Walking Speed",10,45,145,25)
 local speedBox = input("80",160,45,145,25)
 label("Waypoint Wait Time",10,78,145,25)
@@ -158,6 +158,8 @@ local function moveToPoint(humanoid,root,point,currentRun)
     local connection = humanoid.MoveToFinished:Connect(function(success)
         reached,finished = success,true
     end)
+    local configuredSpeed=math.clamp(tonumber(speedBox.Text) or 80,1,250)
+    humanoid.WalkSpeed=math.min(configuredSpeed,math.max(3,horizontalDistance(root.Position,point)*4))
     humanoid:MoveTo(point)
     local startTime = os.clock()
     while not finished do
@@ -165,7 +167,7 @@ local function moveToPoint(humanoid,root,point,currentRun)
             connection:Disconnect()
             return false
         end
-        humanoid.WalkSpeed = math.clamp(tonumber(speedBox.Text) or 80,1,250)
+        humanoid.WalkSpeed = math.min(configuredSpeed,math.max(3,horizontalDistance(root.Position,point)*4))
         if horizontalDistance(root.Position,point)<2 and math.abs(root.Position.Y-point.Y)<5 then
             reached = true
             break
@@ -176,12 +178,52 @@ local function moveToPoint(humanoid,root,point,currentRun)
     connection:Disconnect()
     return reached
 end
+-- Fine positioning using normal humanoid movement, without teleporting.
+local function preciseArrival(humanoid,root,target,currentRun)
+    local deadline = os.clock()+8
+    local stableSince = nil
+    while running and currentRun==runId and root.Parent and humanoid.Health>0 and os.clock()<deadline do
+        local delta = target-root.Position
+        local flat = Vector3.new(delta.X,0,delta.Z)
+        local distance = flat.Magnitude
+        local velocity = root.AssemblyLinearVelocity
+        local horizontalSpeed = Vector3.new(velocity.X,0,velocity.Z).Magnitude
+        if math.abs(delta.Y)>1 then
+            humanoid:Move(Vector3.zero,false)
+            return false
+        end
+        if distance<=0.5 then
+            humanoid:Move(Vector3.zero,false)
+            if horizontalSpeed<=0.5 and humanoid.FloorMaterial~=Enum.Material.Air then
+                stableSince = stableSince or os.clock()
+                if os.clock()-stableSince>=0.15 then return true end
+            else
+                stableSince=nil
+            end
+        else
+            stableSince=nil
+            local configuredSpeed=math.clamp(tonumber(speedBox.Text) or 80,1,250)
+            humanoid.WalkSpeed=math.min(configuredSpeed,math.clamp(distance*3,1,8))
+            humanoid:Move(flat.Unit,false)
+        end
+        task.wait()
+    end
+    if running and currentRun==runId and root.Parent then
+        humanoid:Move(Vector3.zero,false)
+    end
+    return false
+end
+
 -- Computes and follows a walking route around obstacles.
 local function walkToWaypoint(humanoid,root,target,currentRun)
     local attempts = 0
     while running and currentRun == runId do
         if not root.Parent or humanoid.Health<=0 then return false end
-        if horizontalDistance(root.Position,target)<3 and math.abs(root.Position.Y-target.Y)<5 then return true end
+        if horizontalDistance(root.Position,target)<3 and math.abs(root.Position.Y-target.Y)<=1 then
+            status.Text="Precision arrival..."
+            if preciseArrival(humanoid,root,target,currentRun) then return true end
+            if not running or currentRun~=runId then return false end
+        end
         attempts += 1
         if attempts>8 then return false end
         local path = PathfindingService:CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=autoJump,AgentCanClimb=false,WaypointSpacing=6})
@@ -229,10 +271,10 @@ local function startWalking()
                     if not running or currentRun~=runId then return end
                     status.Text="Walking to waypoint "..i.."/"..#waypoints
                     if not walkToWaypoint(humanoid,root,target,currentRun) then
-                        if currentRun==runId then stopWalking(); status.Text="Blocked: No path" end
+                        if currentRun==runId then stopWalking(); status.Text="Blocked or precision arrival failed" end
                         return
                     end
-                    humanoid:MoveTo(root.Position)
+                    humanoid:Move(Vector3.zero,false)
                     status.Text="Reached waypoint "..i
                     task.wait(math.max(math.clamp(tonumber(waitBox.Text) or 0.5,0,60),0.03))
                 end
@@ -342,4 +384,4 @@ gui.Destroying:Connect(function()
     respawnConnection:Disconnect()
 end)
 refreshList()
-print("Walking Waypoint Controller V5 loaded!")
+print("Walking Waypoint Controller V6 loaded!")
